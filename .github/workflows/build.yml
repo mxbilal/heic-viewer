@@ -1,0 +1,48 @@
+name: Build Windows app
+
+# Every push to main builds and tests the installer. Pushing a tag like v1.0.0 also
+# publishes it on the Releases page, which is where people download it from.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - name: Build installer and portable app
+        run: npm run package:win
+
+      # Runs the packaged app itself: decodes a HEIC photo and plays an HEVC video on a
+      # machine with no HEVC support, which is the situation the app exists for.
+      - name: Smoke test the packaged app
+        run: node scripts/smoke.mjs --app "release/win-unpacked/HEIC Viewer.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HEIC-Viewer-Windows
+          path: release/*.exe
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.exe
+          generate_release_notes: true

@@ -1,7 +1,7 @@
 {
   "name": "heic-viewer",
-  "version": "0.1.0",
-  "description": "Open iPhone HEIC photos and HEVC videos on any computer — no Store extensions, fully offline.",
+  "version": "1.0.0",
+  "description": "Open iPhone HEIC photos and HEVC videos on any computer, without Store extensions. Fully offline.",
   "author": "mxbilal",
   "license": "MIT",
   "main": "./out/main/index.js",
@@ -11,15 +11,17 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "package:mac": "electron-vite build && electron-builder --mac --dir",
-    "package:win": "electron-vite build && electron-builder --win"
+    "icons": "electron scripts/make-icons.cjs",
+    "smoke": "node scripts/smoke.mjs",
+    "package:mac": "electron-vite build && electron-builder --mac --publish never",
+    "package:win": "electron-vite build && electron-builder --win --publish never"
   },
   "dependencies": {
     "ffmpeg-static": "^5.2.0",
-    "heic-convert": "2.1.0"
+    "heic-decode": "^2.1.0",
+    "jpeg-js": "^0.4.4"
   },
   "devDependencies": {
-    "@types/heic-convert": "^1.2.3",
     "@types/node": "^22.10.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
@@ -32,5 +34,66 @@
     "react-dom": "^18.3.1",
     "typescript": "^5.7.2",
     "vite": "^5.4.11"
+  },
+  "productName": "HEIC Viewer",
+  "build": {
+    "appId": "dev.mxbilal.heicviewer",
+    "productName": "HEIC Viewer",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "heic",
+          "heif"
+        ],
+        "name": "HEIC Photo",
+        "description": "HEIC photo",
+        "role": "Viewer"
+      }
+    ],
+    "win": {
+      "icon": "build/icon-win.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "HEIC-Viewer-Setup-${version}.${ext}",
+      "shortcutName": "HEIC Viewer"
+    },
+    "portable": {
+      "artifactName": "HEIC-Viewer-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "target": "dir",
+      "category": "public.app-category.photography"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true,
+    "esbuild@0.21.5": true,
+    "ffmpeg-static@5.3.0": true
   }
 }

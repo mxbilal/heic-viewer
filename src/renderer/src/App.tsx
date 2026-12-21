@@ -1,135 +1,230 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { MediaItem } from "../../preload";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EmptyState } from "./components/EmptyState";
 import { Gallery } from "./components/Gallery";
-import { Lightbox } from "./components/Lightbox";
 import { TopBar } from "./components/TopBar";
+import { Viewer } from "./components/Viewer";
+import { useLibrary } from "./useLibrary";
+
+type Toast = { id: number; message: string; revealPath?: string };
 
 export function App(): JSX.Element {
-	const [items, setItems] = useState<MediaItem[]>([]);
-	const [busy, setBusy] = useState(0);
-	const [selected, setSelected] = useState<number | null>(null);
-	const [dragging, setDragging] = useState(false);
+	const { items, prepared, opening, add, need, clear } = useLibrary();
+	const [viewing, setViewing] = useState<string | null>(null);
+	const [dragDepth, setDragDepth] = useState(0);
+	const [toast, setToast] = useState<Toast | null>(null);
+	const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
+	const toastId = useRef(0);
+	const galleryWrap = useRef<HTMLDivElement>(null);
 
-	const addPaths = useCallback(async (paths: string[]) => {
-		if (paths.length === 0) return;
-		setBusy((n) => n + paths.length);
-		for (const path of paths) {
-			try {
-				const item = await window.api.loadMedia(path);
-				setItems((prev) =>
-					prev.some((p) => p.path === item.path) ? prev : [...prev, item],
-				);
-			} finally {
-				setBusy((n) => n - 1);
-			}
-		}
+	const showToast = useCallback((message: string, revealPath?: string) => {
+		setToast({ id: ++toastId.current, message, revealPath });
 	}, []);
 
-	const openFiles = useCallback(async () => {
-		addPaths(await window.api.openDialog());
-	}, [addPaths]);
+	useEffect(() => {
+		if (!toast) return;
+		const timer = setTimeout(() => setToast((t) => (t?.id === toast.id ? null : t)), 6000);
+		return () => clearTimeout(timer);
+	}, [toast]);
 
-	const openFolder = useCallback(async () => {
-		addPaths(await window.api.openFolder());
-	}, [addPaths]);
+	/** Opens files or folders, however they arrived, and reports anything left out. */
+	const open = useCallback(
+		async (paths: string[]) => {
+			if (paths.length === 0) return;
+			const result = await add(paths);
+			if (result.items.length === 0) {
+				showToast(
+					result.skipped > 0
+						? "Nothing to open there. HEIC Viewer opens photos (HEIC, JPG, PNG) and videos (MOV, MP4)"
+						: "No photos or videos found in that folder",
+				);
+			} else if (result.skipped > 0) {
+				showToast(`${result.skipped} ${result.skipped === 1 ? "file was" : "files were"} skipped: not a photo or video`);
+			}
+			// A single file, as from a double-click in the file manager, opens straight away.
+			if (result.items.length === 1) setViewing(result.items[0].path);
+		},
+		[add, showToast],
+	);
+
+	const openFiles = useCallback(async () => open(await window.api.pickFiles()), [open]);
+	const openFolder = useCallback(async () => open(await window.api.pickFolder()), [open]);
 
 	useEffect(() => {
-		window.api.initialPaths().then((paths) => addPaths(paths));
-	}, [addPaths]);
+		window.api.initialPaths().then(open);
+		const offOpen = window.api.onOpenPaths(open);
+		const offMenu = window.api.onMenu((command) => {
+			if (command === "open-files") openFiles();
+			else openFolder();
+		});
+		return () => {
+			offOpen();
+			offMenu();
+		};
+	}, [open, openFiles, openFolder]);
+
+	// Ctrl+O on Windows, where there is no menu bar to carry the shortcut.
+	useEffect(() => {
+		if (window.api.platform === "darwin") return;
+		const onKey = (e: KeyboardEvent) => {
+			if (!e.ctrlKey || e.key.toLowerCase() !== "o") return;
+			e.preventDefault();
+			if (e.shiftKey) openFolder();
+			else openFiles();
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [openFiles, openFolder]);
+
+	const index = viewing === null ? -1 : items.findIndex((item) => item.path === viewing);
+	const current = index >= 0 ? items[index] : null;
+
+	// The item on screen jumps the decode queue; its neighbours follow, so the arrow
+	// keys land on photos that are already there.
+	useEffect(() => {
+		if (!current) return;
+		need(current.path, true);
+		if (items[index + 1]) need(items[index + 1].path);
+		if (items[index - 1]) need(items[index - 1].path);
+	}, [current, index, items, need]);
+
+	useEffect(() => {
+		document.title = current ? `${current.name} - HEIC Viewer` : "HEIC Viewer";
+	}, [current]);
+
+	// While a photo is open the gallery behind it must not take focus or clicks.
+	useEffect(() => {
+		const el = galleryWrap.current;
+		if (!el) return;
+		if (current) el.setAttribute("inert", "");
+		else el.removeAttribute("inert");
+	}, [current]);
+
+	const back = useCallback(() => {
+		const at = index;
+		setViewing(null);
+		// Put focus back on the tile that was open, so the keyboard carries on from there.
+		requestAnimationFrame(() => {
+			const tile = document.querySelector<HTMLElement>(`.tile[data-index="${at}"]`);
+			tile?.focus({ preventScroll: true });
+			tile?.scrollIntoView({ block: "nearest" });
+		});
+	}, [index]);
+
+	const goPrev = useMemo(
+		() => (index > 0 ? () => setViewing(items[index - 1].path) : undefined),
+		[index, items],
+	);
+	const goNext = useMemo(
+		() => (index >= 0 && index < items.length - 1 ? () => setViewing(items[index + 1].path) : undefined),
+		[index, items],
+	);
+
+	const heicPaths = useMemo(() => items.filter((i) => i.isHeic).map((i) => i.path), [items]);
+	const videos = useMemo(() => items.filter((i) => i.kind === "video").length, [items]);
+
+	const exportAll = useCallback(async () => {
+		setExporting({ done: 0, total: heicPaths.length });
+		const stop = window.api.onExportProgress(setExporting);
+		try {
+			const result = await window.api.exportJpgs(heicPaths);
+			if (result.status !== "saved") return;
+			const saved = `Saved ${result.saved.toLocaleString()} JPG ${result.saved === 1 ? "copy" : "copies"}`;
+			showToast(result.failed ? `${saved}, ${result.failed} could not be converted` : saved, result.dir);
+		} finally {
+			stop();
+			setExporting(null);
+		}
+	}, [heicPaths, showToast]);
 
 	const onDrop = useCallback(
 		(event: React.DragEvent) => {
 			event.preventDefault();
-			setDragging(false);
+			setDragDepth(0);
 			const paths = Array.from(event.dataTransfer.files)
-				.map((file) => (file as File & { path?: string }).path)
-				.filter((p): p is string => Boolean(p));
-			addPaths(paths);
+				.map((file) => window.api.pathForFile(file))
+				.filter(Boolean);
+			open(paths);
 		},
-		[addPaths],
+		[open],
 	);
 
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setSelected(null);
-			if (selected === null) return;
-			if (e.key === "ArrowRight") setSelected((i) => (i === null ? i : Math.min(items.length - 1, i + 1)));
-			if (e.key === "ArrowLeft") setSelected((i) => (i === null ? i : Math.max(0, i - 1)));
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [selected, items.length]);
-
-	const heicCount = useMemo(() => items.filter((i) => i.isHeic).length, [items]);
+	const isFileDrag = (event: React.DragEvent) => event.dataTransfer.types.includes("Files");
 
 	return (
 		<div
-			className="app"
-			onDragOver={(e) => {
+			className={`app app--${window.api.platform}`}
+			onDragEnter={(e) => {
+				if (!isFileDrag(e)) return;
 				e.preventDefault();
-				setDragging(true);
+				// Enter and leave fire for every element crossed; counting them is how to
+				// know when the drag has really left the window.
+				setDragDepth((d) => d + 1);
 			}}
-			onDragLeave={() => setDragging(false)}
+			onDragOver={(e) => {
+				if (isFileDrag(e)) e.preventDefault();
+			}}
+			onDragLeave={(e) => {
+				if (isFileDrag(e)) setDragDepth((d) => Math.max(0, d - 1));
+			}}
 			onDrop={onDrop}
 		>
-			<TopBar
-				count={items.length}
-				heicCount={heicCount}
-				busy={busy}
-				onOpenFiles={openFiles}
-				onOpenFolder={openFolder}
-				onClear={items.length ? () => setItems([]) : undefined}
-			/>
+			<div className="app__main" ref={galleryWrap}>
+				<TopBar
+					photos={items.length - videos}
+					videos={videos}
+					heicCount={heicPaths.length}
+					exporting={exporting}
+					onOpenFiles={openFiles}
+					onOpenFolder={openFolder}
+					onExportAll={exportAll}
+					onClear={clear}
+				/>
+				{items.length === 0 ? (
+					<EmptyState opening={opening} onOpenFiles={openFiles} onOpenFolder={openFolder} />
+				) : (
+					<Gallery
+						items={items}
+						prepared={prepared}
+						onNeeded={need}
+						onSelect={setViewing}
+					/>
+				)}
+			</div>
 
-			{items.length === 0 ? (
-				<EmptyState busy={busy} onOpenFiles={openFiles} />
-			) : (
-				<Gallery items={items} onSelect={setSelected} />
+			{current && (
+				<Viewer
+					key={current.path}
+					item={current}
+					prepared={prepared[current.path]}
+					position={index + 1}
+					total={items.length}
+					onPrev={goPrev}
+					onNext={goNext}
+					onBack={back}
+					onToast={showToast}
+				/>
 			)}
 
-			{dragging && (
-				<div className="drop-veil">
-					<div className="drop-veil__card">Drop your photos to open them</div>
+			{toast && (
+				<div className="toast" role="status" key={toast.id}>
+					<span>{toast.message}</span>
+					{toast.revealPath && (
+						<button
+							type="button"
+							className="toast__action"
+							onClick={() => window.api.showInFolder(toast.revealPath as string)}
+						>
+							Show in folder
+						</button>
+					)}
 				</div>
 			)}
 
-			{selected !== null && items[selected] && (
-				<Lightbox
-					item={items[selected]}
-					hasPrev={selected > 0}
-					hasNext={selected < items.length - 1}
-					onPrev={() => setSelected((i) => (i === null ? i : Math.max(0, i - 1)))}
-					onNext={() => setSelected((i) => (i === null ? i : Math.min(items.length - 1, i + 1)))}
-					onClose={() => setSelected(null)}
-				/>
+			{dragDepth > 0 && (
+				<div className="drop">
+					<div className="drop__frame">Drop to open</div>
+				</div>
 			)}
-		</div>
-	);
-}
-
-function EmptyState({
-	busy,
-	onOpenFiles,
-}: {
-	busy: number;
-	onOpenFiles: () => void;
-}): JSX.Element {
-	return (
-		<div className="empty">
-			<div className="empty__art" aria-hidden>
-				<div className="empty__photo empty__photo--back" />
-				<div className="empty__photo empty__photo--mid" />
-				<div className="empty__photo empty__photo--front">HEIC</div>
-			</div>
-			<h1 className="empty__title">Open your iPhone photos</h1>
-			<p className="empty__sub">
-				Drop HEIC photos and iPhone videos here, or choose them below.
-				<br />
-				Everything stays on this computer — nothing is uploaded.
-			</p>
-			<button type="button" className="btn btn--primary btn--lg" onClick={onOpenFiles}>
-				{busy ? "Opening…" : "Open photos"}
-			</button>
 		</div>
 	);
 }
