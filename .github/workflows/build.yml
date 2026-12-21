@@ -26,6 +26,44 @@ jobs:
 
       - run: npm run typecheck
 
+      - name: Cache the thumbnail extension's libraries
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('native/thumbnail/vcpkg.json') }}
+
+      # The small DLL that lets Explorer draw .heic thumbnails. Built and checked before
+      # the app is packaged, because the installer ships it.
+      - name: Build the Explorer thumbnail extension
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force vcpkg-cache, native/thumbnail/dist, thumbnails | Out-Null
+
+          cmake -S native/thumbnail -B native/thumbnail/build -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          cmake --build native/thumbnail/build --config Release
+          Copy-Item native/thumbnail/build/Release/HeicThumbnail.dll native/thumbnail/dist/
+
+          # It must load on a PC with nothing else installed: no Visual C++ runtime and
+          # no separate decoder DLLs.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $needs = & $dumpbin.FullName /dependents native/thumbnail/dist/HeicThumbnail.dll
+          $needs
+          if ($needs -match "VCRUNTIME|MSVCP|heif|de265") { throw "The thumbnail DLL depends on a library a clean PC does not have" }
+
+          $test = "native/thumbnail/build/Release/thumbtest.exe"
+          $dll = "native/thumbnail/dist/HeicThumbnail.dll"
+          & $test $dll test/fixtures/photo.heic 96 thumbnails/direct-96.bmp
+          & $test $dll test/fixtures/photo.heic 256 thumbnails/direct-256.bmp
+          & $test $dll test/fixtures/photo.heic 1024 thumbnails/direct-1024.bmp
+          & $test $dll test/fixtures/broken.heic 256 --expect-fail
+
       - name: Build installer and portable app
         run: npm run package:win
 
@@ -33,6 +71,56 @@ jobs:
       # machine with no HEVC support, which is the situation the app exists for.
       - name: Smoke test the packaged app
         run: node scripts/smoke.mjs --app "release/win-unpacked/HEIC Viewer.exe"
+
+      # Installs the app for real, then asks Windows for a .heic thumbnail the way
+      # Explorer does, and checks uninstalling takes the extension away again.
+      - name: Test Explorer thumbnails after installing
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $clsid = "HKCU:\Software\Classes\CLSID\{8A8E82B6-E246-4055-BA24-695ECF408FF3}"
+          $work = Join-Path $env:RUNNER_TEMP "thumbs"
+          New-Item -ItemType Directory -Force $work, thumbnails | Out-Null
+          # Each check uses its own copy, so Windows' thumbnail cache cannot answer for it.
+          Copy-Item test/fixtures/photo.heic "$work\before.heic"
+          Copy-Item test/fixtures/photo.heic "$work\after.heic"
+          Copy-Item test/fixtures/photo.heic "$work\after.heif"
+          Copy-Item test/fixtures/photo.heic "$work\removed.heic"
+          Copy-Item test/fixtures/broken.heic "$work\broken.heic"
+
+          try {
+            & scripts/test-explorer-thumbnail.ps1 -File "$work\before.heic" -ExpectNone
+          } catch {
+            Write-Host "note: this machine already draws HEIC thumbnails, so the before/after comparison proves less"
+          }
+
+          $setup = Get-ChildItem release/HEIC-Viewer-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          if (-not (Test-Path "$clsid\InprocServer32")) { throw "The installer did not register the thumbnail extension" }
+          $dll = (Get-ItemProperty "$clsid\InprocServer32")."(default)"
+          if (-not (Test-Path $dll)) { throw "The registered thumbnail DLL is missing: $dll" }
+          Write-Host "ok  installed and registered: $dll"
+
+          & scripts/test-explorer-thumbnail.ps1 -File "$work\after.heic" -Size 96 -Out thumbnails/explorer-96.png
+          & scripts/test-explorer-thumbnail.ps1 -File "$work\after.heic" -Size 256 -Out thumbnails/explorer-256.png
+          & scripts/test-explorer-thumbnail.ps1 -File "$work\after.heif" -Size 256 -Out thumbnails/explorer-heif-256.png
+          & scripts/test-explorer-thumbnail.ps1 -File "$work\broken.heic" -ExpectNone
+
+          $uninstall = Get-ChildItem (Split-Path (Split-Path $dll)) -Filter "Uninstall*.exe"
+          Start-Process $uninstall.FullName -ArgumentList "/S" -Wait
+          # The uninstaller hands over to a copy of itself, so give it a moment.
+          for ($i = 0; $i -lt 60 -and (Test-Path $clsid); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $clsid) { throw "Uninstalling left the thumbnail extension registered" }
+          $left = Get-Item "HKCU:\Software\Classes\.heic\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}" -ErrorAction SilentlyContinue
+          if ($left) { throw "Uninstalling left the .heic thumbnail entry behind" }
+          Write-Host "ok  uninstall removed the extension"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: thumbnails
+          path: thumbnails/
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:

@@ -76,6 +76,12 @@
             "x64"
           ]
         }
+      ],
+      "extraResources": [
+        {
+          "from": "native/thumbnail/dist/HeicThumbnail.dll",
+          "to": "HeicThumbnail.dll"
+        }
       ]
     },
     "nsis": {
