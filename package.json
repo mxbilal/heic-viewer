@@ -14,7 +14,7 @@
     "icons": "electron scripts/make-icons.cjs",
     "smoke": "node scripts/smoke.mjs",
     "package:mac": "electron-vite build && electron-builder --mac --publish never",
-    "package:win": "electron-vite build && electron-builder --win --publish never"
+    "package:win": "node scripts/patch-installer-template.mjs && electron-vite build && electron-builder --win --publish never"
   },
   "dependencies": {
     "exifr": "^7.1.3",
