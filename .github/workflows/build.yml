@@ -105,6 +105,8 @@ jobs:
           $run = "try { & '$share\scripts\test-install-thumbnails.ps1' -Setup '$share\setup.exe' -Fixtures '$share\fixtures' -OutDir '$share\out' *> '$share\log.txt'; exit 0 } catch { `$_ | Out-File -Append '$share\log.txt'; exit 1 }"
           $process = Start-Process powershell.exe -Credential $credential -LoadUserProfile -WorkingDirectory $share `
             -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "`"$run`"" -PassThru
+          # Without touching the handle now, PowerShell cannot read the exit code later.
+          $null = $process.Handle
           if (-not $process.WaitForExit(600000)) { throw "The standard-user check did not finish" }
           if (Test-Path "$share\log.txt") { Get-Content "$share\log.txt" }
           Get-ChildItem "$share\out" | ForEach-Object { Copy-Item $_.FullName ("thumbnails/standard-user-" + $_.Name) }
