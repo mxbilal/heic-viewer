@@ -67,6 +67,42 @@ jobs:
       - name: Build installer and portable app
         run: npm run package:win
 
+      # TEMPORARY: how often does the silent installer crash, old version against new?
+      - name: Installer crash experiment
+        shell: powershell
+        run: |
+          $new = (Get-ChildItem release/HEIC-Viewer-Setup-*.exe).FullName
+          $old = "$env:RUNNER_TEMP\old-setup.exe"
+          Invoke-WebRequest "https://github.com/mxbilal/heic-viewer/releases/download/v1.0.0/HEIC-Viewer-Setup-1.0.0.exe" -OutFile $old
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\heic-viewer"
+          $tally = @{ old = 0; new = 0 }
+          foreach ($round in 1..12) {
+            foreach ($which in "old", "new") {
+              $exe = if ($which -eq "old") { $old } else { $new }
+              $started = Get-Date
+              $p = Start-Process $exe -ArgumentList "/S" -PassThru
+              $null = $p.Handle
+              $p.WaitForExit()
+              $took = [int]((Get-Date) - $started).TotalSeconds
+              Write-Host "$which install $round exit $($p.ExitCode) after $took s, folder: $(Test-Path $dir)"
+              if ($p.ExitCode -ne 0) {
+                $tally[$which]++
+                Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error"; StartTime = $started } -ErrorAction SilentlyContinue |
+                  Select-Object -First 2 | ForEach-Object { Write-Host $_.Message }
+              }
+              $un = Get-ChildItem $dir -Filter "Uninstall*.exe" -ErrorAction SilentlyContinue
+              if ($un) {
+                $u = Start-Process $un.FullName -ArgumentList "/S" -PassThru
+                $null = $u.Handle
+                $u.WaitForExit()
+                for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
+                if ($u.ExitCode -ne 0 -or (Test-Path $dir)) { Write-Host "$which uninstall $round exit $($u.ExitCode), folder left: $(Test-Path $dir)" }
+              }
+            }
+          }
+          Write-Host "crashes: old $($tally.old) of 12, new $($tally.new) of 12"
+          exit 0
+
       # Runs the packaged app itself: decodes a HEIC photo and plays an HEVC video on a
       # machine with no HEVC support, which is the situation the app exists for.
       - name: Smoke test the packaged app
