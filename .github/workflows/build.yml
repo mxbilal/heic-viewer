@@ -80,6 +80,34 @@ jobs:
           $setup = Get-ChildItem release/HEIC-Viewer-Setup-*.exe
           & scripts/test-install-thumbnails.ps1 -Setup $setup.FullName
 
+      # The same check again as an ordinary Windows user who is not an administrator.
+      # The build account is always elevated, and Windows hides per-user extensions from
+      # elevated programs, so only this run uses the install exactly as a real PC does.
+      - name: Test Explorer thumbnails as a standard user
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $share = "C:\heic-thumb-test"
+          New-Item -ItemType Directory -Force $share, "$share\out", thumbnails | Out-Null
+          Copy-Item scripts "$share\scripts" -Recurse
+          Copy-Item test/fixtures "$share\fixtures" -Recurse
+          Copy-Item (Get-ChildItem release/HEIC-Viewer-Setup-*.exe).FullName "$share\setup.exe"
+          icacls $share /grant "Users:(OI)(CI)M" /T | Out-Null
+
+          $name = "heictest"
+          $password = [Guid]::NewGuid().ToString("N").Substring(0, 16) + "aA1!"
+          net user $name $password /add | Out-Null
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          $credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$name", $secure)
+
+          $run = "try { & '$share\scripts\test-install-thumbnails.ps1' -Setup '$share\setup.exe' -Fixtures '$share\fixtures' -OutDir '$share\out' *> '$share\log.txt'; exit 0 } catch { `$_ | Out-File -Append '$share\log.txt'; exit 1 }"
+          $process = Start-Process powershell.exe -Credential $credential -LoadUserProfile -WorkingDirectory $share `
+            -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "`"$run`"" -PassThru
+          if (-not $process.WaitForExit(600000)) { throw "The standard-user check did not finish" }
+          if (Test-Path "$share\log.txt") { Get-Content "$share\log.txt" }
+          Get-ChildItem "$share\out" | ForEach-Object { Copy-Item $_.FullName ("thumbnails/standard-user-" + $_.Name) }
+          if ($process.ExitCode -ne 0) { throw "The standard-user check failed (exit code $($process.ExitCode))" }
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
