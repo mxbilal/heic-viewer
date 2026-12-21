@@ -64,58 +64,8 @@ jobs:
           & $test $dll test/fixtures/photo.heic 1024 thumbnails/direct-1024.bmp
           & $test $dll test/fixtures/broken.heic 256 --expect-fail
 
-      # TEMPORARY: the same installer without the template fix, to compare against.
-      - name: TEMP build an unfixed installer
-        shell: powershell
-        run: |
-          npx electron-vite build
-          if ($LASTEXITCODE) { exit 1 }
-          npx electron-builder --win nsis --publish never
-          if ($LASTEXITCODE) { exit 1 }
-          Move-Item (Get-ChildItem release/HEIC-Viewer-Setup-*.exe).FullName "$env:RUNNER_TEMP\unfixed-setup.exe"
-
       - name: Build installer and portable app
         run: npm run package:win
-
-      # TEMPORARY: start each installer many times on a clean profile and count the
-      # ones that die at start-up. A start that survives five seconds is past the crash.
-      - name: TEMP installer start-up crash count
-        shell: powershell
-        run: |
-          $arms = [ordered]@{ unfixed = "$env:RUNNER_TEMP\unfixed-setup.exe"; fixed = (Get-ChildItem release/HEIC-Viewer-Setup-*.exe).FullName }
-          $dir = Join-Path $env:LOCALAPPDATA "Programs\heic-viewer"
-          function Clean {
-            Get-Process "HEIC Viewer" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-            foreach ($try in 1..5) { if (Test-Path $dir) { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path $dir) { Start-Sleep -Milliseconds 500 } } }
-            Get-ChildItem HKCU:\Software -ErrorAction SilentlyContinue | Where-Object {
-              (Get-ItemProperty $_.PSPath -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation -like "*heic-viewer*"
-            } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-            Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Where-Object {
-              (Get-ItemProperty $_.PSPath -Name DisplayName -ErrorAction SilentlyContinue).DisplayName -like "HEIC Viewer*"
-            } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-          }
-          $crashed = @{ unfixed = 0; fixed = 0 }
-          $other = @{ unfixed = 0; fixed = 0 }
-          $rounds = 40
-          foreach ($round in 1..$rounds) {
-            foreach ($arm in $arms.Keys) {
-              Clean
-              $p = Start-Process $arms[$arm] -ArgumentList "/S" -PassThru
-              $null = $p.Handle
-              if ($p.WaitForExit(5000)) {
-                if ($p.ExitCode -eq -1073741819) { $crashed[$arm]++; Write-Host "$arm start $round CRASHED (0xC0000005)" }
-                else { $other[$arm]++; Write-Host "$arm start $round ended early with exit code $($p.ExitCode)" }
-              } else {
-                taskkill /T /F /PID $p.Id 2>&1 | Out-Null
-                $p.WaitForExit()
-              }
-            }
-          }
-          Clean
-          Write-Host "RESULT unfixed: $($crashed.unfixed) crashes in $rounds starts ($($other.unfixed) other early exits)"
-          Write-Host "RESULT fixed:   $($crashed.fixed) crashes in $rounds starts ($($other.fixed) other early exits)"
-          Write-Host "install folder left behind: $(Test-Path $dir)"
-          exit 0
 
       # Runs the packaged app itself: decodes a HEIC photo and plays an HEVC video on a
       # machine with no HEVC support, which is the situation the app exists for.
