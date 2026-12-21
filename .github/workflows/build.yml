@@ -77,43 +77,8 @@ jobs:
       - name: Test Explorer thumbnails after installing
         shell: powershell
         run: |
-          $ErrorActionPreference = "Stop"
-          $clsid = "HKCU:\Software\Classes\CLSID\{8A8E82B6-E246-4055-BA24-695ECF408FF3}"
-          $work = Join-Path $env:RUNNER_TEMP "thumbs"
-          New-Item -ItemType Directory -Force $work, thumbnails | Out-Null
-          # Each check uses its own copy, so Windows' thumbnail cache cannot answer for it.
-          Copy-Item test/fixtures/photo.heic "$work\before.heic"
-          Copy-Item test/fixtures/photo.heic "$work\after.heic"
-          Copy-Item test/fixtures/photo.heic "$work\after.heif"
-          Copy-Item test/fixtures/photo.heic "$work\removed.heic"
-          Copy-Item test/fixtures/broken.heic "$work\broken.heic"
-
-          try {
-            & scripts/test-explorer-thumbnail.ps1 -File "$work\before.heic" -ExpectNone
-          } catch {
-            Write-Host "note: this machine already draws HEIC thumbnails, so the before/after comparison proves less"
-          }
-
           $setup = Get-ChildItem release/HEIC-Viewer-Setup-*.exe
-          Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          if (-not (Test-Path "$clsid\InprocServer32")) { throw "The installer did not register the thumbnail extension" }
-          $dll = (Get-ItemProperty "$clsid\InprocServer32")."(default)"
-          if (-not (Test-Path $dll)) { throw "The registered thumbnail DLL is missing: $dll" }
-          Write-Host "ok  installed and registered: $dll"
-
-          & scripts/test-explorer-thumbnail.ps1 -File "$work\after.heic" -Size 96 -Out thumbnails/explorer-96.png
-          & scripts/test-explorer-thumbnail.ps1 -File "$work\after.heic" -Size 256 -Out thumbnails/explorer-256.png
-          & scripts/test-explorer-thumbnail.ps1 -File "$work\after.heif" -Size 256 -Out thumbnails/explorer-heif-256.png
-          & scripts/test-explorer-thumbnail.ps1 -File "$work\broken.heic" -ExpectNone
-
-          $uninstall = Get-ChildItem (Split-Path (Split-Path $dll)) -Filter "Uninstall*.exe"
-          Start-Process $uninstall.FullName -ArgumentList "/S" -Wait
-          # The uninstaller hands over to a copy of itself, so give it a moment.
-          for ($i = 0; $i -lt 60 -and (Test-Path $clsid); $i++) { Start-Sleep -Seconds 1 }
-          if (Test-Path $clsid) { throw "Uninstalling left the thumbnail extension registered" }
-          $left = Get-Item "HKCU:\Software\Classes\.heic\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}" -ErrorAction SilentlyContinue
-          if ($left) { throw "Uninstalling left the .heic thumbnail entry behind" }
-          Write-Host "ok  uninstall removed the extension"
+          & scripts/test-install-thumbnails.ps1 -Setup $setup.FullName
 
       - uses: actions/upload-artifact@v4
         if: always()

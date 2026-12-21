@@ -71,6 +71,8 @@ for ($y = 0; $y -lt $image.Height; $y += 5) {
 if ($colours.Count -lt 8) { throw "The thumbnail for $path is blank ($($colours.Count) colours)" }
 
 if ($Out) {
-	$image.Save((Join-Path (Get-Location) $Out), [System.Drawing.Imaging.ImageFormat]::Png)
+	# Combine leaves a full path alone and resolves a relative one against this folder.
+	$target = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))
+	$image.Save($target, [System.Drawing.Imaging.ImageFormat]::Png)
 }
 Write-Host ("ok  Windows thumbnail for {0}: {1}x{2}, {3} colours sampled" -f (Split-Path $path -Leaf), $image.Width, $image.Height, $colours.Count)
