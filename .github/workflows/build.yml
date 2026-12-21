@@ -95,8 +95,10 @@ jobs:
           icacls $share /grant "Users:(OI)(CI)M" /T | Out-Null
 
           $name = "heictest"
-          $password = [Guid]::NewGuid().ToString("N").Substring(0, 16) + "aA1!"
+          # Fourteen characters: "net user" stops to ask about anything longer.
+          $password = [Guid]::NewGuid().ToString("N").Substring(0, 10) + "aA1!"
           net user $name $password /add | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the test user" }
           $secure = ConvertTo-SecureString $password -AsPlainText -Force
           $credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$name", $secure)
 
