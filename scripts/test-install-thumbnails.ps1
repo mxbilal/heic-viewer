@@ -139,10 +139,26 @@ try {
 	}
 
 	Write-Host "Installing $Setup"
-	Start-Process (Resolve-Path $Setup).Path -ArgumentList "/S" -Wait
+	$installer = Start-Process (Resolve-Path $Setup).Path -ArgumentList "/S" -PassThru
+	$null = $installer.Handle
+	if (-not $installer.WaitForExit(300000)) { throw "The installer did not finish" }
+	# The installer can return a moment before its last steps have landed.
+	for ($i = 0; $i -lt 30 -and -not (Value "$classes\CLSID\$clsid\InprocServer32"); $i++) { Start-Sleep -Seconds 1 }
 
 	$dll = Value "$classes\CLSID\$clsid\InprocServer32"
-	if (-not $dll) { throw "The installer did not register the thumbnail extension" }
+	if (-not $dll) {
+		# Say what is there, so a failure here can be told apart from a failed install.
+		Write-Host "installer exit code: $($installer.ExitCode), waited $i s for the registration"
+		$home1 = Join-Path $env:LOCALAPPDATA "Programs\heic-viewer"
+		Write-Host "install folder exists: $(Test-Path $home1)"
+		if (Test-Path $home1) {
+			Get-ChildItem $home1 | ForEach-Object { Write-Host "  $($_.Name)" }
+			Write-Host "thumbnail DLL installed: $(Test-Path (Join-Path $home1 'resources\HeicThumbnail.dll'))"
+		}
+		Write-Host "app registered as installed: $(Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*heic*')"
+		Write-Host "file type registered: $(Value "$classes\.heic")"
+		throw "The installer did not register the thumbnail extension"
+	}
 	if (-not (Test-Path -LiteralPath $dll)) { throw "The registered thumbnail DLL is missing: $dll" }
 	foreach ($type in ".heic", ".heif", "SystemFileAssociations\.heic", "SystemFileAssociations\.heif", "HEIC Photo") {
 		if ((Value "$classes\$type\$slot") -ne $clsid) { throw "The thumbnail extension is not listed for $type" }
