@@ -26,6 +26,44 @@ jobs:
 
       - run: npm run typecheck
 
+      - name: Cache the thumbnail extension's libraries
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('native/thumbnail/vcpkg.json') }}
+
+      # The small DLL that lets Explorer draw .heic thumbnails. Built and checked before
+      # the app is packaged, because the installer ships it.
+      - name: Build the Explorer thumbnail extension
+        shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\vcpkg-cache
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force vcpkg-cache, native/thumbnail/dist, thumbnails | Out-Null
+
+          cmake -S native/thumbnail -B native/thumbnail/build -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          cmake --build native/thumbnail/build --config Release
+          Copy-Item native/thumbnail/build/Release/HeicThumbnail.dll native/thumbnail/dist/
+
+          # It must load on a PC with nothing else installed: no Visual C++ runtime and
+          # no separate decoder DLLs.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $needs = & $dumpbin.FullName /dependents native/thumbnail/dist/HeicThumbnail.dll
+          $needs
+          if ($needs -match "VCRUNTIME|MSVCP|heif|de265") { throw "The thumbnail DLL depends on a library a clean PC does not have" }
+
+          $test = "native/thumbnail/build/Release/thumbtest.exe"
+          $dll = "native/thumbnail/dist/HeicThumbnail.dll"
+          & $test $dll test/fixtures/photo.heic 96 thumbnails/direct-96.bmp
+          & $test $dll test/fixtures/photo.heic 256 thumbnails/direct-256.bmp
+          & $test $dll test/fixtures/photo.heic 1024 thumbnails/direct-1024.bmp
+          & $test $dll test/fixtures/broken.heic 256 --expect-fail
+
       - name: Build installer and portable app
         run: npm run package:win
 
@@ -33,6 +71,53 @@ jobs:
       # machine with no HEVC support, which is the situation the app exists for.
       - name: Smoke test the packaged app
         run: node scripts/smoke.mjs --app "release/win-unpacked/HEIC Viewer.exe"
+
+      # Installs the app for real, then asks Windows for a .heic thumbnail the way
+      # Explorer does, and checks uninstalling takes the extension away again.
+      - name: Test Explorer thumbnails after installing
+        shell: powershell
+        run: |
+          $setup = Get-ChildItem release/HEIC-Viewer-Setup-*.exe
+          & scripts/test-install-thumbnails.ps1 -Setup $setup.FullName
+
+      # The same check again as an ordinary Windows user who is not an administrator.
+      # The build account is always elevated, and Windows hides per-user extensions from
+      # elevated programs, so only this run uses the install exactly as a real PC does.
+      - name: Test Explorer thumbnails as a standard user
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $share = "C:\heic-thumb-test"
+          New-Item -ItemType Directory -Force $share, "$share\out", thumbnails | Out-Null
+          Copy-Item scripts "$share\scripts" -Recurse
+          Copy-Item test/fixtures "$share\fixtures" -Recurse
+          Copy-Item (Get-ChildItem release/HEIC-Viewer-Setup-*.exe).FullName "$share\setup.exe"
+          icacls $share /grant "Users:(OI)(CI)M" /T | Out-Null
+
+          $name = "heictest"
+          # Fourteen characters: "net user" stops to ask about anything longer.
+          $password = [Guid]::NewGuid().ToString("N").Substring(0, 10) + "aA1!"
+          net user $name $password /add | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the test user" }
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          $credential = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\$name", $secure)
+
+          $run = "try { & '$share\scripts\test-install-thumbnails.ps1' -Setup '$share\setup.exe' -Fixtures '$share\fixtures' -OutDir '$share\out' *> '$share\log.txt'; exit 0 } catch { `$_ | Out-File -Append '$share\log.txt'; exit 1 }"
+          $process = Start-Process powershell.exe -Credential $credential -LoadUserProfile -WorkingDirectory $share `
+            -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "`"$run`"" -PassThru
+          # Without touching the handle now, PowerShell cannot read the exit code later.
+          $null = $process.Handle
+          if (-not $process.WaitForExit(600000)) { throw "The standard-user check did not finish" }
+          if (Test-Path "$share\log.txt") { Get-Content "$share\log.txt" }
+          Get-ChildItem "$share\out" | ForEach-Object { Copy-Item $_.FullName ("thumbnails/standard-user-" + $_.Name) }
+          if ($process.ExitCode -ne 0) { throw "The standard-user check failed (exit code $($process.ExitCode))" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: thumbnails
+          path: thumbnails/
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:

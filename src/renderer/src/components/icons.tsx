@@ -87,6 +87,53 @@ export const Alert = (p: IconProps) => (
 	</Icon>
 );
 
+export const Info = (p: IconProps) => (
+	<Icon {...p}>
+		<circle cx="12" cy="12" r="10" />
+		<path d="M12 16v-4" />
+		<path d="M12 8h.01" />
+	</Icon>
+);
+
+export const Sliders = (p: IconProps) => (
+	<Icon {...p}>
+		<path d="M21 4h-7" />
+		<path d="M10 4H3" />
+		<path d="M21 12h-9" />
+		<path d="M8 12H3" />
+		<path d="M21 20h-5" />
+		<path d="M12 20H3" />
+		<path d="M14 2v4" />
+		<path d="M8 10v4" />
+		<path d="M16 18v4" />
+	</Icon>
+);
+
+export const RotateLeft = (p: IconProps) => (
+	<Icon {...p}>
+		<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+		<path d="M3 3v5h5" />
+	</Icon>
+);
+
+export const RotateRight = (p: IconProps) => (
+	<Icon {...p}>
+		<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+		<path d="M21 3v5h-5" />
+	</Icon>
+);
+
+export const Flip = (p: IconProps) => (
+	<Icon {...p}>
+		<path d="m3 7 5 5-5 5V7" />
+		<path d="m21 7-5 5 5 5V7" />
+		<path d="M12 20v2" />
+		<path d="M12 14v2" />
+		<path d="M12 8v2" />
+		<path d="M12 2v2" />
+	</Icon>
+);
+
 /** Solid, unlike the rest: a play triangle reads as an outline only at large sizes. */
 export const Play = ({ size = 16, className }: IconProps) => (
 	<svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

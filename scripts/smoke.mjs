@@ -1,7 +1,8 @@
 /**
  * End-to-end check of the real app: launches it, opens the fixture folder, and makes
  * sure a HEIC photo decodes, a damaged file is reported, and an HEVC video plays
- * both as the machine would naturally play it and through the H.264 conversion.
+ * both as the machine would naturally play it and through the H.264 conversion. Then
+ * opens one photo on its own and checks its folder, its details and the editor.
  *
  *   node scripts/smoke.mjs                   the development build in ./out
  *   node scripts/smoke.mjs --app <path>      a packaged app's executable
@@ -135,6 +136,66 @@ async function main() {
 	try {
 		await until(win, "tiles listed", () => document.querySelectorAll(".tile").length === 3);
 		await playVideo(win, "HEVC video, converted to H.264");
+		if (errors.length) throw new Error(`page errors: ${errors.join("; ")}`);
+	} finally {
+		await app.close();
+	}
+
+	// One photo opened on its own, as a double-click in the file manager does: the rest of
+	// its folder comes with it, and its details and the editor work.
+	const photo = path.join(fixtures, "photo.heic");
+	const edited = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "heic-viewer-edit-")), "edited.jpg");
+	({ app, win, errors } = await launch({ HV_OPEN: photo }));
+	try {
+		await until(win, "the opened photo shown full size", () => {
+			const img = document.querySelector(".zoom__img:not(.zoom__img--preview)");
+			return Boolean(img && img.complete && img.naturalWidth > 0);
+		});
+		const meta = await win.locator(".viewer__meta").innerText();
+		if (!/3 of 3/.test(meta)) throw new Error(`the folder was not listed with the photo: "${meta}"`);
+		if ((await win.locator(".viewer__nav--prev").count()) !== 1) throw new Error("no previous arrow");
+		await win.locator(".viewer__nav--prev").click();
+		await until(win, "previous arrow moved to the clip", () => document.querySelector(".viewer__name").textContent === "clip.mov");
+		await win.keyboard.press("ArrowRight");
+		await until(win, "right arrow key moved back", () => document.querySelector(".viewer__name").textContent === "photo.heic");
+		console.log(`ok  one photo opened with its folder: ${meta.replace(/\s+/g, " ")}`);
+
+		await win.keyboard.press("i");
+		await until(win, "details listed", () => /File/.test(document.querySelector(".panel--details")?.textContent ?? ""));
+		const details = (await win.locator(".panel--details").innerText()).replace(/\n/g, " | ");
+		if (!details.includes("1,600 × 1,200") || !details.includes(fixtures)) {
+			throw new Error(`details are incomplete: ${details}`);
+		}
+		console.log("ok  details show the photo's size, file and folder");
+		await win.keyboard.press("i");
+
+		await until(win, "photo shown again", () => {
+			const img = document.querySelector(".zoom__img:not(.zoom__img--preview)");
+			return Boolean(img && img.complete && img.naturalWidth > 0);
+		});
+		await win.locator('button[title="Rotate, crop and adjust"]').click();
+		await until(win, "editor open", () => Boolean(document.querySelector(".crop")));
+		await win.locator('button[title="Rotate right"]').click();
+		await until(win, "photo turned", () => document.querySelector(".panel__figure").textContent === "1,200 × 1,600");
+		await app.evaluate(({ dialog }, target) => {
+			dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+		}, edited);
+		await win.locator("button", { hasText: "Save a copy" }).click();
+		await until(win, "edited copy saved", () => /Saved edited copy/.test(document.querySelector(".toast")?.textContent ?? ""));
+		// A JPEG says its size in the frame header: FF C0 or FF C2, then height and width.
+		const jpeg = fs.readFileSync(edited);
+		let size = "unknown";
+		for (let i = 2; i < jpeg.length - 9; ) {
+			if (jpeg[i] !== 0xff) break;
+			const marker = jpeg[i + 1];
+			if (marker === 0xc0 || marker === 0xc2) {
+				size = `${jpeg.readUInt16BE(i + 7)}x${jpeg.readUInt16BE(i + 5)}`;
+				break;
+			}
+			i += 2 + jpeg.readUInt16BE(i + 2);
+		}
+		if (size !== "1200x1600") throw new Error(`the edited copy is ${size}, expected 1200x1600`);
+		console.log(`ok  edited copy saved, turned to ${size}`);
 		if (errors.length) throw new Error(`page errors: ${errors.join("; ")}`);
 	} finally {
 		await app.close();
