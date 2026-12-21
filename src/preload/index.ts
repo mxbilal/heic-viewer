@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
+	Details,
 	ExpandResult,
 	ExportProgressEvent,
 	ExportResult,
@@ -29,6 +30,12 @@ const api = {
 	expandPaths: (paths: string[]): Promise<ExpandResult> => ipcRenderer.invoke("expand-paths", paths),
 	prepare: (path: string, urgent = false): Promise<Prepared> =>
 		ipcRenderer.invoke("prepare", path, urgent),
+
+	details: (path: string): Promise<Details | null> => ipcRenderer.invoke("details", path),
+	/** A photo as bytes the window can draw for editing. Null if it cannot be read. */
+	readImage: (path: string): Promise<Uint8Array | null> => ipcRenderer.invoke("read-image", path),
+	saveEdited: (path: string, jpeg: Uint8Array): Promise<SaveResult> =>
+		ipcRenderer.invoke("save-edited", path, jpeg),
 
 	saveAsJpg: (path: string): Promise<SaveResult> => ipcRenderer.invoke("save-as-jpg", path),
 	exportJpgs: (paths: string[]): Promise<ExportResult> => ipcRenderer.invoke("export-jpgs", paths),

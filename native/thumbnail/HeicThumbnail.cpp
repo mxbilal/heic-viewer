@@ -115,6 +115,14 @@ bool makeThumbnail(const std::vector<uint8_t>& file, UINT edge, Pixels& out) {
                                              heif_image_handle_get_height(thumb));
                 if (longest >= static_cast<int>(edge)) ok = decodeScaled(thumb, edge, out);
                 heif_image_handle_release(thumb);
+                // A preview whose shape does not match the photo (stored unrotated, or
+                // cropped differently) is not trusted; the photo itself is used.
+                if (ok) {
+                    const double photo = static_cast<double>(heif_image_handle_get_width(primary)) /
+                                         std::max(1, heif_image_handle_get_height(primary));
+                    const double preview = static_cast<double>(out.width) / std::max(1, out.height);
+                    if (preview < photo * 0.9 || preview > photo * 1.1) ok = false;
+                }
             }
         }
         if (!ok) ok = decodeScaled(primary, edge, out);

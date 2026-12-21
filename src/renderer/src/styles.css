@@ -140,6 +140,15 @@ button {
 	color: var(--text);
 }
 
+/* A toggle that is on, like Details while its panel is open. */
+.btn--on {
+	background: var(--raised-hover);
+}
+
+.btn--on svg {
+	color: var(--accent);
+}
+
 .btn--lg {
 	height: 40px;
 	padding: 0 16px;
@@ -504,9 +513,18 @@ button {
 	font-variant-numeric: tabular-nums;
 }
 
+/* The photo, with the details or editing panel beside it when one is open. */
+.viewer__body {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	display: flex;
+}
+
 .viewer__stage {
 	position: relative;
 	flex: 1;
+	min-width: 0;
 	min-height: 0;
 	display: flex;
 	align-items: center;
@@ -541,6 +559,259 @@ button {
 
 .viewer__nav--next {
 	right: 16px;
+}
+
+/* ---------- side panel: details and editing tools ---------- */
+.panel {
+	flex: 0 0 288px;
+	overflow-y: auto;
+	padding: 20px 16px 24px;
+	border-left: 1px solid var(--line);
+	background: var(--bg);
+}
+
+.panel__title {
+	margin-bottom: 12px;
+	color: var(--text-3);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 16px;
+}
+
+.panel__section + .panel__section {
+	margin-top: 24px;
+	padding-top: 20px;
+	border-top: 1px solid var(--line);
+}
+
+.panel__buttons {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 8px;
+}
+
+.panel__buttons .btn {
+	gap: 6px;
+	padding: 0 8px;
+}
+
+.panel__hint {
+	color: var(--text-2);
+	font-size: 13px;
+}
+
+.panel__figure {
+	margin-top: 8px;
+	font-family: var(--mono);
+	font-size: 12px;
+	line-height: 16px;
+	font-variant-numeric: tabular-nums;
+}
+
+.details {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	user-select: text;
+	cursor: auto;
+}
+
+.details__row dt {
+	margin-bottom: 2px;
+	color: var(--text-3);
+	font-size: 12px;
+	line-height: 16px;
+}
+
+.details__row dd {
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.details__figure {
+	font-family: var(--mono);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.details__path {
+	color: var(--text-2);
+	font-size: 12px;
+	line-height: 16px;
+}
+
+.slider {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: baseline;
+	row-gap: 4px;
+}
+
+.slider + .slider {
+	margin-top: 16px;
+}
+
+.slider__label {
+	font-size: 13px;
+}
+
+.slider__value {
+	color: var(--text-2);
+	font-family: var(--mono);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.slider input {
+	grid-column: 1 / -1;
+	appearance: none;
+	width: 100%;
+	height: 20px;
+	margin: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
+.slider input::-webkit-slider-runnable-track {
+	height: 4px;
+	border-radius: 2px;
+	background: var(--line-strong);
+}
+
+.slider input::-webkit-slider-thumb {
+	appearance: none;
+	width: 14px;
+	height: 14px;
+	margin-top: -5px;
+	border-radius: 50%;
+	background: var(--text);
+}
+
+.slider input:focus-visible {
+	outline: none;
+}
+
+.slider input:focus-visible::-webkit-slider-thumb {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* ---------- editor: the photo with its crop frame ---------- */
+.edit {
+	position: relative;
+	flex-shrink: 0;
+	overflow: hidden;
+	touch-action: none;
+}
+
+.edit__img {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	max-width: none;
+}
+
+/* The huge shadow is what dims the part of the photo outside the frame. */
+.crop {
+	position: absolute;
+	border: 1px solid rgba(255, 255, 255, 0.85);
+	box-shadow: 0 0 0 9999px rgba(15, 15, 16, 0.68);
+	/* Thirds, to line a horizon or a face up against. */
+	background-image:
+		linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)),
+		linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)),
+		linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)),
+		linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24));
+	background-repeat: no-repeat;
+	background-size:
+		1px 100%,
+		1px 100%,
+		100% 1px,
+		100% 1px;
+	background-position:
+		33.33% 0,
+		66.66% 0,
+		0 33.33%,
+		0 66.66%;
+	cursor: move;
+}
+
+.crop__handle {
+	position: absolute;
+}
+
+/* Corners are drawn inside the frame so the photo's own edge never clips them. */
+.crop__handle--nw,
+.crop__handle--ne,
+.crop__handle--se,
+.crop__handle--sw {
+	width: 24px;
+	height: 24px;
+	border: 0 solid #ffffff;
+}
+
+.crop__handle--nw {
+	left: -1px;
+	top: -1px;
+	border-left-width: 3px;
+	border-top-width: 3px;
+	cursor: nwse-resize;
+}
+
+.crop__handle--ne {
+	right: -1px;
+	top: -1px;
+	border-right-width: 3px;
+	border-top-width: 3px;
+	cursor: nesw-resize;
+}
+
+.crop__handle--se {
+	right: -1px;
+	bottom: -1px;
+	border-right-width: 3px;
+	border-bottom-width: 3px;
+	cursor: nwse-resize;
+}
+
+.crop__handle--sw {
+	left: -1px;
+	bottom: -1px;
+	border-left-width: 3px;
+	border-bottom-width: 3px;
+	cursor: nesw-resize;
+}
+
+.crop__handle--n,
+.crop__handle--s {
+	left: 24px;
+	right: 24px;
+	height: 12px;
+	cursor: ns-resize;
+}
+
+.crop__handle--n {
+	top: -1px;
+}
+
+.crop__handle--s {
+	bottom: -1px;
+}
+
+.crop__handle--e,
+.crop__handle--w {
+	top: 24px;
+	bottom: 24px;
+	width: 12px;
+	cursor: ew-resize;
+}
+
+.crop__handle--e {
+	right: -1px;
+}
+
+.crop__handle--w {
+	left: -1px;
 }
 
 /* ---------- zoomable photo ---------- */
@@ -781,6 +1052,18 @@ button {
 @media (max-width: 720px) {
 	.topbar__meta {
 		visibility: hidden;
+	}
+}
+
+/* In a small window the details lie over the photo instead of squeezing it. */
+@media (max-width: 800px) {
+	.panel--details {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 3;
+		width: 288px;
 	}
 }
 

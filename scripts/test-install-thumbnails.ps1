@@ -108,6 +108,8 @@ function Ask([hashtable]$options) {
 	}
 	$log = Join-Path $work "ask.log"
 	Remove-Item $log -ErrorAction SilentlyContinue
+	$options = $options.Clone()
+	$options.Assembly = $helper
 	$arguments = ($options.GetEnumerator() | ForEach-Object {
 		if ($_.Value -is [bool]) { "-$($_.Key)" } else { "-$($_.Key) '$($_.Value)'" }
 	}) -join " "
@@ -122,6 +124,10 @@ function Value([string]$key) {
 	if ($item) { return $item."(default)" }
 	return $null
 }
+
+# Built once here, where the compiler may run, for the stepped-down checks to load.
+$helper = Join-Path $work "ShellThumbnail.dll"
+& $ask -CompileTo $helper
 
 $mirror = "HKLM:\Software\Classes\CLSID\$clsid"
 try {

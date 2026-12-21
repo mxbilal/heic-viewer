@@ -13,6 +13,7 @@ export function App(): JSX.Element {
 	const [dragDepth, setDragDepth] = useState(0);
 	const [toast, setToast] = useState<Toast | null>(null);
 	const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null);
+	const [detailsOpen, setDetailsOpen] = useState(() => localStorage.getItem("details-open") === "1");
 	const toastId = useRef(0);
 	const galleryWrap = useRef<HTMLDivElement>(null);
 
@@ -40,8 +41,10 @@ export function App(): JSX.Element {
 			} else if (result.skipped > 0) {
 				showToast(`${result.skipped} ${result.skipped === 1 ? "file was" : "files were"} skipped: not a photo or video`);
 			}
-			// A single file, as from a double-click in the file manager, opens straight away.
-			if (result.items.length === 1) setViewing(result.items[0].path);
+			// A single file, as from a double-click in the file manager, opens straight away,
+			// with the rest of its folder listed behind it for next and previous.
+			if (result.focus) setViewing(result.focus);
+			else if (result.items.length === 1) setViewing(result.items[0].path);
 		},
 		[add, showToast],
 	);
@@ -118,6 +121,13 @@ export function App(): JSX.Element {
 		() => (index >= 0 && index < items.length - 1 ? () => setViewing(items[index + 1].path) : undefined),
 		[index, items],
 	);
+
+	const toggleDetails = useCallback(() => {
+		setDetailsOpen((open) => {
+			localStorage.setItem("details-open", open ? "0" : "1");
+			return !open;
+		});
+	}, []);
 
 	const heicPaths = useMemo(() => items.filter((i) => i.isHeic).map((i) => i.path), [items]);
 	const videos = useMemo(() => items.filter((i) => i.kind === "video").length, [items]);
@@ -202,6 +212,8 @@ export function App(): JSX.Element {
 					onNext={goNext}
 					onBack={back}
 					onToast={showToast}
+					detailsOpen={detailsOpen}
+					onToggleDetails={toggleDetails}
 				/>
 			)}
 

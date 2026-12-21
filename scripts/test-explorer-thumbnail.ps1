@@ -4,15 +4,19 @@
 #   powershell -File scripts/test-explorer-thumbnail.ps1 -File photo.heic -Out thumb.png
 #   powershell -File scripts/test-explorer-thumbnail.ps1 -File photo.heic -ExpectNone
 param(
-	[Parameter(Mandatory = $true)][string]$File,
+	[string]$File,
 	[string]$Out,
 	[int]$Size = 256,
-	[switch]$ExpectNone
+	[switch]$ExpectNone,
+	# A copy of the helper code built earlier with -CompileTo. Loading it avoids running
+	# the C# compiler, which a stepped-down process is not allowed to start.
+	[string]$Assembly,
+	[string]$CompileTo
 )
 
 $ErrorActionPreference = "Stop"
 
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+$source = @"
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -48,6 +52,12 @@ public static class ShellThumbnail {
 	}
 }
 "@
+
+if ($CompileTo) {
+	Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition $source -OutputAssembly $CompileTo
+	exit 0
+}
+if ($Assembly) { Add-Type -Path $Assembly } else { Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition $source }
 
 $path = (Resolve-Path $File).Path
 $image = $null

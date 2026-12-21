@@ -14,6 +14,7 @@ import {
 	shell,
 } from "electron";
 import type {
+	Details,
 	ExpandResult,
 	ExportResult,
 	MenuCommand,
@@ -22,6 +23,7 @@ import type {
 	TranscodeResult,
 } from "../shared/types";
 import { CACHE_DIR, cachePath, exists, pruneCache } from "./cache";
+import { details } from "./details";
 import { PHOTO_EXTENSIONS, VIDEO_EXTENSIONS, expand, isHeic, kindOf } from "./files";
 import { decodeHeic, pendingFull } from "./heicPool";
 import { Cancelled, cancelAllConversions, cancelConversion, poster, probe, toMp4 } from "./video";
@@ -34,6 +36,9 @@ const isMac = process.platform === "darwin";
  * Only files the user actually opened go in here; the cache folder is always allowed.
  */
 const servable = new Set<string>();
+
+/** Files the window has listed. Requests to read or describe a file are limited to these. */
+const listed = new Set<string>();
 
 protocol.registerSchemesAsPrivileged([
 	{
@@ -372,7 +377,51 @@ app.whenReady().then(() => {
 		return result.canceled ? [] : result.filePaths;
 	});
 
-	ipcMain.handle("expand-paths", (_event, paths: string[]): Promise<ExpandResult> => expand(paths));
+	ipcMain.handle("expand-paths", async (_event, paths: string[]): Promise<ExpandResult> => {
+		const result = await expand(paths);
+		for (const item of result.items) listed.add(item.path);
+		return result;
+	});
+
+	ipcMain.handle("details", (_event, path: string): Promise<Details | null> =>
+		listed.has(path) ? details(path) : Promise.resolve(null),
+	);
+
+	/**
+	 * The bytes of a photo in a form the window can draw onto a canvas for editing:
+	 * the decoded JPEG for a HEIC, the file itself for anything else.
+	 */
+	ipcMain.handle("read-image", async (_event, path: string): Promise<Uint8Array | null> => {
+		if (!listed.has(path) || kindOf(path) !== "image") return null;
+		try {
+			if (!isHeic(path)) return await fs.readFile(path);
+			const handle = await decodeHeic(path, true);
+			await handle.full;
+			return await fs.readFile(handle.fullPath);
+		} catch {
+			return null;
+		}
+	});
+
+	/** Saves an edited photo as a new JPG. The original is never written to. */
+	ipcMain.handle("save-edited", async (event, path: string, jpeg: Uint8Array): Promise<SaveResult> => {
+		const options: Electron.SaveDialogOptions = {
+			title: "Save edited copy",
+			defaultPath: await freePath(dirname(path), `${basename(path, extname(path))} (edited).jpg`),
+			filters: [{ name: "JPEG image", extensions: ["jpg"] }],
+		};
+		const parent = parentOf(event);
+		const result = parent
+			? await dialog.showSaveDialog(parent, options)
+			: await dialog.showSaveDialog(options);
+		if (result.canceled || !result.filePath) return { status: "cancelled" };
+		try {
+			await fs.writeFile(result.filePath, jpeg);
+			return { status: "saved", path: result.filePath };
+		} catch (err) {
+			return { status: "error", error: err instanceof Error ? err.message : String(err) };
+		}
+	});
 
 	ipcMain.handle("prepare", (_event, path: string, urgent: boolean): Promise<Prepared> =>
 		prepare(path, urgent),

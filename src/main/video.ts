@@ -37,11 +37,18 @@ export function probe(path: string): Promise<VideoInfo> {
 		pending = ffmpeg(["-i", path]).then(({ stderr }) => {
 			const time = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
 			const video = /Stream #[^\n]*Video: (\w+)([^\n]*)/.exec(stderr);
+			const frame = video ? /, (\d{2,5})x(\d{2,5})[ ,\[]/.exec(video[2]) : null;
+			const fps = video ? /([\d.]+) fps/.exec(video[2]) : null;
+			const created = /creation_time\s*:\s*(\S+)/.exec(stderr);
 			return {
 				duration: time ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) : null,
 				codec: video ? video[1] : null,
 				// iPhone HDR clips are HLG (arib-std-b67); PQ (smpte2084) covers other cameras.
 				hdr: video ? /arib-std-b67|smpte2084/.test(video[2]) : false,
+				width: frame ? Number(frame[1]) : undefined,
+				height: frame ? Number(frame[2]) : undefined,
+				fps: fps ? Number(fps[1]) : undefined,
+				created: created && !Number.isNaN(Date.parse(created[1])) ? created[1] : undefined,
 			};
 		});
 		probes.set(path, pending);
